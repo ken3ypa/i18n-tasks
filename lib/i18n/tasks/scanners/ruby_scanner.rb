@@ -175,7 +175,7 @@ module I18n::Tasks::Scanners
     # Extract all occurrences of translate calls from the file at the given path.
     # @return [Array<[key, Results::KeyOccurrence]>] each occurrence found in the file
     def prism_parse_file(path)
-      source = File.read(path)
+      source = read_file(path)
       options = source.include?(MAGIC_COMMENT_MARKER) ? PRISM_PARSE_OPTIONS : {}
       process_prism_results(path, Prism.parse(source, filepath: path, **options))
     end
@@ -239,7 +239,7 @@ module I18n::Tasks::Scanners
     def prism_model_hierarchy(parsed)
       return PrismScanners::ModelHierarchy.new.add_ast(parsed) if config[:paths].blank?
 
-      @parse_cache.fetch([PrismScanners::ModelHierarchy, config[:paths], config[:exclude]]) do
+      @parse_cache.fetch_persistent([PrismScanners::ModelHierarchy, config[:paths], config[:exclude]]) do
         hierarchy = PrismScanners::ModelHierarchy.new
         finder = @file_finder_provider.get(**config.slice(:paths, :exclude), only: %w[*.rb])
         finder.find_files.each do |file_path|

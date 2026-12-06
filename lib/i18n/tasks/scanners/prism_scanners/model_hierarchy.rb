@@ -123,11 +123,16 @@ module I18n::Tasks::Scanners::PrismScanners
         end
       end
 
+      def visit_def_node(_node)
+      end
+
       def visit_call_node(node)
         if @current_class_key && abstract_class_declaration?(node)
           @hierarchy.mark_abstract(@current_class_key)
+          return
         end
-        super
+
+        visit(node.block) if node.block
       end
 
       private

@@ -233,6 +233,13 @@ RSpec.describe "MissingKeys" do
             end
           end
         RUBY
+        "app/controllers/datacenters_controller.rb" => <<~RUBY,
+          class DatacentersController < ApplicationController
+            def show
+              Datacenter.human_attribute_name(:identifier)
+            end
+          end
+        RUBY
         "app/views/datacenters/show.html.erb" => <<~ERB,
           <%= Datacenter.human_attribute_name(:identifier) %>
           <%= Datacenter.human_attribute_name(:missing_attr) %>
@@ -268,6 +275,12 @@ RSpec.describe "MissingKeys" do
         "en.activerecord.attributes.datacenter.missing_attr",
         "en.activerecord.attributes.datacenter.abstract_only"
       )
+    end
+
+    it "collects the model hierarchy only once across Ruby and ERB scans" do
+      expect(I18n::Tasks::Scanners::PrismScanners::ModelHierarchy).to receive(:new).once.and_call_original
+
+      task.missing_keys(locales: ["en"])
     end
   end
 
