@@ -28,9 +28,9 @@ module I18n::Tasks::Scanners::PrismScanners
       self
     end
 
-    def register(class_key, superclass_key: nil, namespace: [], anchored: false)
+    def register(class_key, superclass_key: nil, scopes: [], anchored: false)
       @defined_classes << class_key
-      @superclasses[class_key] ||= [superclass_key, namespace, anchored] if superclass_key
+      @superclasses[class_key] ||= [superclass_key, scopes, anchored] if superclass_key
     end
 
     def mark_abstract(class_key)
@@ -61,12 +61,11 @@ module I18n::Tasks::Scanners::PrismScanners
 
     private
 
-    def resolve_superclass(superclass_key, namespace, anchored)
-      return nil if BASE_CLASS_KEYS.include?(superclass_key)
-      return superclass_key if anchored || namespace.empty?
+    def resolve_superclass(superclass_key, scopes, anchored)
+      return superclass_key if anchored || scopes.empty?
 
-      namespace.length.downto(1) do |depth|
-        candidate = [*namespace.first(depth), superclass_key].join("/")
+      scopes.reverse_each do |scope|
+        candidate = "#{scope}/#{superclass_key}"
         return candidate if @defined_classes.include?(candidate)
       end
 
@@ -76,7 +75,7 @@ module I18n::Tasks::Scanners::PrismScanners
     class Collector < Prism::Visitor
       def initialize(hierarchy)
         @hierarchy = hierarchy
-        @namespace = []
+        @scopes = []
         @current_class_key = nil
         super()
       end
@@ -85,40 +84,35 @@ module I18n::Tasks::Scanners::PrismScanners
         extracted = extract_constant(node.constant_path)
         return super unless extracted
 
-        parts, anchored = extracted
-        previous_namespace = @namespace
-        @namespace = anchored ? parts : @namespace + parts
-        super
-      ensure
-        @namespace = previous_namespace if extracted
+        @scopes.push(qualify_constant(*extracted))
+        begin
+          super
+        ensure
+          @scopes.pop
+        end
       end
 
       def visit_class_node(node)
         extracted = extract_constant(node.constant_path)
         return super unless extracted
 
-        parts, anchored = extracted
-        enclosing_namespace = @namespace
-        class_parts = anchored ? parts : enclosing_namespace + parts
-        class_key = class_parts.join("/")
-
+        class_key = qualify_constant(*extracted)
         superclass = extract_constant(node.superclass)
         superclass_key, superclass_anchored = superclass ? [superclass[0].join("/"), superclass[1]] : [nil, false]
         @hierarchy.register(
           class_key,
           superclass_key: superclass_key,
-          namespace: enclosing_namespace.dup,
+          scopes: @scopes.dup,
           anchored: superclass_anchored
         )
 
-        previous_namespace = @namespace
         previous_class_key = @current_class_key
-        @namespace = class_parts
+        @scopes.push(class_key)
         @current_class_key = class_key
-        super
-      ensure
-        if extracted
-          @namespace = previous_namespace
+        begin
+          super
+        ensure
+          @scopes.pop
           @current_class_key = previous_class_key
         end
       end
@@ -140,7 +134,7 @@ module I18n::Tasks::Scanners::PrismScanners
       def abstract_class_declaration?(node)
         case node.name
         when :primary_abstract_class, :abstract_class!
-          node.receiver.nil?
+          node.receiver.nil? || node.receiver.is_a?(Prism::SelfNode)
         when :abstract_class=
           node.receiver.is_a?(Prism::SelfNode) &&
             node.arguments&.arguments&.size == 1 &&
@@ -148,6 +142,11 @@ module I18n::Tasks::Scanners::PrismScanners
         else
           false
         end
+      end
+
+      def qualify_constant(parts, anchored)
+        relative_key = parts.join("/")
+        (anchored || @scopes.empty?) ? relative_key : "#{@scopes.last}/#{relative_key}"
       end
 
       def extract_constant(node)

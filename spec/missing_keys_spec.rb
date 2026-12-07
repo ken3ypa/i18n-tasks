@@ -282,6 +282,24 @@ RSpec.describe "MissingKeys" do
 
       task.missing_keys(locales: ["en"])
     end
+
+    it "handles non-UTF-8 Ruby files while collecting the model hierarchy" do
+      File.binwrite(
+        "app/models/legacy_record.rb",
+        "# encoding: ISO-8859-1\nclass LegacyRecord < Location\n  LABEL = \"caf\xE9\"\nend\n".b
+      )
+      File.write(
+        "app/views/datacenters/legacy.html.erb",
+        "<%= LegacyRecord.human_attribute_name(:identifier) %>\n"
+      )
+
+      missing = task.missing_keys(locales: ["en"]).key_names(root: true)
+
+      expect(missing).to contain_exactly(
+        "en.activerecord.attributes.datacenter.missing_attr",
+        "en.activerecord.attributes.datacenter.abstract_only"
+      )
+    end
   end
 
   describe "with data.read paths that lack %{locale}" do

@@ -652,6 +652,115 @@ RSpec.describe "PrismScanner" do
         ]
       )
     end
+
+    it "follows concrete namespaced parents that shadow framework base class names" do
+      source = <<~RUBY
+        module Billing
+          class ApplicationRecord < ::ApplicationRecord
+          end
+
+          class Invoice < ApplicationRecord
+            def label
+              human_attribute_name(:total)
+            end
+          end
+        end
+      RUBY
+
+      occurrences = process_string("app/models/billing/invoice.rb", source)
+      expect(occurrences.first.last.candidate_keys).to eq(
+        %w[
+          activerecord.attributes.billing/invoice.total
+          activerecord.attributes.billing/application_record.total
+          attributes.total
+        ]
+      )
+    end
+
+    it "stops inheritance lookup at self.primary_abstract_class and self.abstract_class!" do
+      source = <<~RUBY
+        class PrimaryBase < ApplicationRecord
+          self.primary_abstract_class
+        end
+
+        class Location < PrimaryBase
+          def label
+            human_attribute_name(:identifier)
+          end
+        end
+
+        class SecondaryBase < ApplicationRecord
+          self.abstract_class!
+        end
+
+        class Rack < SecondaryBase
+          def label
+            human_attribute_name(:code)
+          end
+        end
+      RUBY
+
+      occurrences = process_string("app/models/abstract_bases.rb", source)
+      candidates_by_key = occurrences.to_h { |key, occ| [key, occ.candidate_keys] }
+
+      expect(candidates_by_key["activerecord.attributes.location.identifier"]).to eq(
+        %w[
+          activerecord.attributes.location.identifier
+          attributes.identifier
+        ]
+      )
+      expect(candidates_by_key["activerecord.attributes.rack.code"]).to eq(
+        %w[
+          activerecord.attributes.rack.code
+          attributes.code
+        ]
+      )
+    end
+
+    it "resolves superclasses using Ruby lexical nesting for compact module syntax" do
+      source = <<~RUBY
+        class Location < ApplicationRecord
+        end
+
+        module Infra
+          class Location < ::ApplicationRecord
+          end
+        end
+
+        module Infra::Storage
+          class CompactDatacenter < Location
+          end
+        end
+
+        module Infra
+          module Storage
+            class NestedDatacenter < Location
+            end
+          end
+        end
+
+        Infra::Storage::CompactDatacenter.human_attribute_name(:identifier)
+        Infra::Storage::NestedDatacenter.human_attribute_name(:identifier)
+      RUBY
+
+      occurrences = process_string("app/models/infra/storage/datacenters.rb", source)
+      candidates_by_key = occurrences.to_h { |key, occ| [key, occ.candidate_keys] }
+
+      expect(candidates_by_key["activerecord.attributes.infra/storage/compact_datacenter.identifier"]).to eq(
+        %w[
+          activerecord.attributes.infra/storage/compact_datacenter.identifier
+          activerecord.attributes.location.identifier
+          attributes.identifier
+        ]
+      )
+      expect(candidates_by_key["activerecord.attributes.infra/storage/nested_datacenter.identifier"]).to eq(
+        %w[
+          activerecord.attributes.infra/storage/nested_datacenter.identifier
+          activerecord.attributes.infra/location.identifier
+          attributes.identifier
+        ]
+      )
+    end
   end
 
   describe "mailers" do
