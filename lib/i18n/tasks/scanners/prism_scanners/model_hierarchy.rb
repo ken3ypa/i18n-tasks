@@ -17,6 +17,39 @@ module I18n::Tasks::Scanners::PrismScanners
       data
     ].to_set.freeze
 
+    def self.extract_constant(node)
+      case node
+      when Prism::ConstantReadNode
+        [[node.name.to_s.underscore], false]
+      when Prism::ConstantPathNode
+        parts = []
+        current = node
+        anchored = false
+        while current
+          case current
+          when Prism::ConstantPathNode
+            parts.unshift(current.name.to_s.underscore)
+            if current.parent.nil?
+              anchored = true
+              break
+            end
+            current = current.parent
+          when Prism::ConstantReadNode
+            parts.unshift(current.name.to_s.underscore)
+            break
+          else
+            return nil
+          end
+        end
+        [parts, anchored]
+      end
+    end
+
+    def self.qualify_constant(parts, scopes:, anchored: false)
+      relative_key = parts.join("/")
+      (anchored || scopes.empty?) ? relative_key : "#{scopes.last}/#{relative_key}"
+    end
+
     def initialize
       @defined_classes = Set.new
       @superclasses = {}
@@ -37,6 +70,17 @@ module I18n::Tasks::Scanners::PrismScanners
       @abstract_classes << class_key
     end
 
+    def resolve_constant(constant_key, scopes: [], anchored: false)
+      return constant_key if anchored || scopes.empty?
+
+      scopes.reverse_each do |scope|
+        candidate = "#{scope}/#{constant_key}"
+        return candidate if @defined_classes.include?(candidate)
+      end
+
+      constant_key
+    end
+
     # Returns ancestor model i18n keys (excluding `model_key` itself) in Rails
     # lookup order, stopping before abstract or framework base classes.
     def ancestors_for(model_key)
@@ -48,7 +92,8 @@ module I18n::Tasks::Scanners::PrismScanners
         entry = @superclasses[current]
         break unless entry
 
-        resolved = resolve_superclass(*entry)
+        superclass_key, scopes, anchored = entry
+        resolved = resolve_constant(superclass_key, scopes: scopes, anchored: anchored)
         break if resolved.nil? || BASE_CLASS_KEYS.include?(resolved) || @abstract_classes.include?(resolved)
         break unless visited.add?(resolved)
 
@@ -57,19 +102,6 @@ module I18n::Tasks::Scanners::PrismScanners
       end
 
       ancestors
-    end
-
-    private
-
-    def resolve_superclass(superclass_key, scopes, anchored)
-      return superclass_key if anchored || scopes.empty?
-
-      scopes.reverse_each do |scope|
-        candidate = "#{scope}/#{superclass_key}"
-        return candidate if @defined_classes.include?(candidate)
-      end
-
-      superclass_key
     end
 
     class Collector < Prism::Visitor
@@ -81,10 +113,10 @@ module I18n::Tasks::Scanners::PrismScanners
       end
 
       def visit_module_node(node)
-        extracted = extract_constant(node.constant_path)
+        extracted = ModelHierarchy.extract_constant(node.constant_path)
         return super unless extracted
 
-        @scopes.push(qualify_constant(*extracted))
+        @scopes.push(ModelHierarchy.qualify_constant(extracted[0], scopes: @scopes, anchored: extracted[1]))
         begin
           super
         ensure
@@ -93,11 +125,11 @@ module I18n::Tasks::Scanners::PrismScanners
       end
 
       def visit_class_node(node)
-        extracted = extract_constant(node.constant_path)
+        extracted = ModelHierarchy.extract_constant(node.constant_path)
         return super unless extracted
 
-        class_key = qualify_constant(*extracted)
-        superclass = extract_constant(node.superclass)
+        class_key = ModelHierarchy.qualify_constant(extracted[0], scopes: @scopes, anchored: extracted[1])
+        superclass = ModelHierarchy.extract_constant(node.superclass)
         superclass_key, superclass_anchored = superclass ? [superclass[0].join("/"), superclass[1]] : [nil, false]
         @hierarchy.register(
           class_key,
@@ -141,39 +173,6 @@ module I18n::Tasks::Scanners::PrismScanners
             node.arguments.arguments.first.is_a?(Prism::TrueNode)
         else
           false
-        end
-      end
-
-      def qualify_constant(parts, anchored)
-        relative_key = parts.join("/")
-        (anchored || @scopes.empty?) ? relative_key : "#{@scopes.last}/#{relative_key}"
-      end
-
-      def extract_constant(node)
-        case node
-        when Prism::ConstantReadNode
-          [[node.name.to_s.underscore], false]
-        when Prism::ConstantPathNode
-          parts = []
-          current = node
-          anchored = false
-          while current
-            case current
-            when Prism::ConstantPathNode
-              parts.unshift(current.name.to_s.underscore)
-              if current.parent.nil?
-                anchored = true
-                break
-              end
-              current = current.parent
-            when Prism::ConstantReadNode
-              parts.unshift(current.name.to_s.underscore)
-              break
-            else
-              return nil
-            end
-          end
-          [parts, anchored]
         end
       end
     end

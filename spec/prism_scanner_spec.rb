@@ -619,6 +619,9 @@ RSpec.describe "PrismScanner" do
         %w[
           activerecord.attributes.datacenter/status.active
           activerecord.attributes.location/status.active
+          activerecord.attributes.status.active
+          attributes.status.active
+          attributes.active
         ]
       )
       expect(candidates_by_key["activerecord.models.datacenter.one"]).to eq(
@@ -758,6 +761,93 @@ RSpec.describe "PrismScanner" do
           activerecord.attributes.infra/storage/nested_datacenter.identifier
           activerecord.attributes.infra/location.identifier
           attributes.identifier
+        ]
+      )
+    end
+
+    it "formats multi-dot human_attribute_name keys and Rails generic fallbacks" do
+      source = <<~RUBY
+        class Location < ApplicationRecord
+        end
+
+        class Datacenter < Location
+          def label
+            human_attribute_name("details.status.active")
+          end
+        end
+      RUBY
+
+      occurrences = process_string("app/models/datacenter.rb", source)
+      expect(occurrences.first.last.candidate_keys).to eq(
+        %w[
+          activerecord.attributes.datacenter/details/status.active
+          activerecord.attributes.location/details/status.active
+          activerecord.attributes.details/status.active
+          attributes.details/status.active
+          attributes.active
+        ]
+      )
+    end
+
+    it "resolves unqualified model receivers within lexical namespaces while keeping :: anchored" do
+      source = <<~RUBY
+        class TopLocation < ApplicationRecord
+        end
+
+        class Datacenter < TopLocation
+        end
+
+        module Infra
+          class Location < ::ApplicationRecord
+          end
+
+          class Datacenter < Location
+          end
+
+          class Presenter
+            def labels
+              [
+                Datacenter.human_attribute_name(:identifier),
+                Datacenter.model_name.human(count: 1),
+                ::Datacenter.human_attribute_name(:identifier),
+                ::Datacenter.model_name.human(count: 1)
+              ]
+            end
+          end
+        end
+      RUBY
+
+      occurrences = process_string("app/models/infra/presenter.rb", source)
+      candidates_by_key = occurrences.to_h { |key, occ| [key, occ.candidate_keys] }
+
+      expect(candidates_by_key["activerecord.attributes.infra/datacenter.identifier"]).to eq(
+        %w[
+          activerecord.attributes.infra/datacenter.identifier
+          activerecord.attributes.infra/location.identifier
+          attributes.identifier
+        ]
+      )
+      expect(candidates_by_key["activerecord.models.infra/datacenter.one"]).to eq(
+        %w[
+          activerecord.models.infra/datacenter.one
+          activerecord.models.infra/datacenter
+          activerecord.models.infra/location.one
+          activerecord.models.infra/location
+        ]
+      )
+      expect(candidates_by_key["activerecord.attributes.datacenter.identifier"]).to eq(
+        %w[
+          activerecord.attributes.datacenter.identifier
+          activerecord.attributes.top_location.identifier
+          attributes.identifier
+        ]
+      )
+      expect(candidates_by_key["activerecord.models.datacenter.one"]).to eq(
+        %w[
+          activerecord.models.datacenter.one
+          activerecord.models.datacenter
+          activerecord.models.top_location.one
+          activerecord.models.top_location
         ]
       )
     end
